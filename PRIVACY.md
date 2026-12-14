@@ -6,6 +6,7 @@ Teh Tarik Meter runs on your PC and has no server of its own. It sends nothing a
 
 - **claude.ai**, as you. It reads the same numbers as your Settings › Usage page: your organization list (to know whose usage to read) and your usage limits. It never reads your chats, projects or files.
 - **GitHub**, to check this repository's releases for updates (installed copies only).
+- **Your own phone sync address**, only if you paste one in Settings › Claude › Phone widget. It gets your 5-hour and weekly percentages, their reset times and the pace estimate, with a key made on your PC. Nothing from your claude.ai sign-in is sent. Off by default.
 
 That's all the network traffic it makes. (The Microsoft Store copy doesn't check GitHub; the Store updates it.)
 
@@ -37,6 +38,7 @@ Everything lives in `%APPDATA%\Teh Tarik Meter\`:
 - `state.json`: settings, widget position, your last usage reading and which alerts were already sent, plus a daily copy, `state.bak.json`
 - `history.json`: your session and weekly usage percentages over the last 8 days, for the History chart and the forecast
 - the encrypted browser profile for claude.ai
+- `phone-sync.key`: the key for your phone sync address, encrypted by Windows (only if you turned phone sync on)
 
 When you uninstall, the app asks whether to remove this folder too.
 

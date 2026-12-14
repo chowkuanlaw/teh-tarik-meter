@@ -17,7 +17,7 @@
  *      saves them to claude-code-feed.json and we update instantly.
  * The newer reading of each window wins.
  */
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, Notification, nativeImage, nativeTheme, shell, powerMonitor, net, protocol, session, dialog, globalShortcut } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, Notification, nativeImage, nativeTheme, shell, powerMonitor, net, protocol, session, dialog, globalShortcut, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -29,6 +29,7 @@ const H = require('./lib/history.js');
 const CC = require('./lib/claudecode.js');
 const ST = require('./lib/state.js');
 const QUIET = require('./lib/quiet.js');
+const PS = require('./lib/phonesync.js');
 const F = require('./renderer/format.js');
 const D = require('./renderer/data.js');
 const I18N = require('./renderer/i18n.js');
@@ -62,6 +63,7 @@ function run() {
 
   const STATE_FILE = () => path.join(app.getPath('userData'), 'state.json');
   const HISTORY_FILE = () => path.join(app.getPath('userData'), 'history.json');
+  const PHONE_KEY_FILE = () => path.join(app.getPath('userData'), 'phone-sync.key');
   // The Claude Code bridge lives outside AppData so it also works in the Store copy (see lib/claudecode.js).
   const BRIDGE_DIR = () => CC.bridgeDir();
   const FEED_FILE = () => path.join(BRIDGE_DIR(), CC.FEED_NAME);
@@ -77,7 +79,8 @@ function run() {
     fetching: false, again: false, lastFetchAt: 0, lastChangeAt: 0, warm: false,
     paused: false, fullHidden: false, timer: null, rollTimer: null, ccTimer: null, feedTimer: null,
     orgs: [], update: null, checking: false, updateMsg: null, shortcutTaken: false, histDirty: false,
-    preview: false, sample: null  // the sample preview (see makeSample)
+    preview: false, sample: null, // the sample preview (see makeSample)
+    phone: PS.fresh(), phoneBusy: false
   };
   let widgetWin = null, appWin = null, loginWin = null, showWin = null, tray = null, quitting = false, saveTimer = null, claudeSes = null, cleanUA = '';
   const L = () => S.lang;
@@ -279,6 +282,54 @@ function run() {
     } catch (e) { /* fall back to the regular checks */ }
   }
 
+  /* ---------- phone sync (optional; see lib/phonesync.js) ---------- */
+  // The write key for your own sync address. Made here on first use, kept encrypted by Windows.
+  function phoneKey() {
+    const enc = safeStorage.isEncryptionAvailable();
+    try {
+      const buf = fs.readFileSync(PHONE_KEY_FILE());
+      const k = enc ? safeStorage.decryptString(buf) : buf.toString('utf8');
+      if (/^[A-Za-z0-9_-]{32,128}$/.test(k)) return k;
+    } catch (e) { /* none yet */ }
+    const k = PS.newKey();
+    try { fs.writeFileSync(PHONE_KEY_FILE(), enc ? safeStorage.encryptString(k) : Buffer.from(k, 'utf8')); } catch (e) { return null; }
+    return k;
+  }
+
+  function postJson(url, body, key) {
+    return new Promise(resolve => {
+      let req;
+      try { req = net.request({ url, method: 'POST', credentials: 'omit', useSessionCookies: false, redirect: 'error' }); } catch (e) { resolve(0); return; }
+      req.setHeader('Content-Type', 'application/json');
+      req.setHeader('X-Sync-Key', key);
+      const timer = setTimeout(() => { try { req.abort(); } catch (e) { /* ignore */ } resolve(0); }, 15000);
+      req.on('response', res => { res.on('data', () => {}); res.on('end', () => { clearTimeout(timer); resolve(res.statusCode); }); res.on('error', () => { clearTimeout(timer); resolve(0); }); });
+      req.on('error', () => { clearTimeout(timer); resolve(0); });
+      req.end(JSON.stringify(body));
+    });
+  }
+
+  async function phoneSync(now, force) {
+    if (!S.phoneUrl || R.phoneBusy || DEMO || R.preview || R.status === 'signed-out') return;
+    const p = PS.payload(R.view, R.fc, now);
+    if (!p || (!force && !PS.due(R.phone, p, now))) return;
+    const key = phoneKey();
+    if (!key) return;
+    R.phoneBusy = true;
+    R.phone.lastTry = now;
+    const url = S.phoneUrl;
+    const code = await postJson(url, p, key);
+    R.phoneBusy = false;
+    if (url !== S.phoneUrl) return; // the address changed meanwhile
+    if (code >= 200 && code < 300) {
+      Object.assign(R.phone, { lastSent: Date.now(), sig: PS.sig(p), resetSig: PS.resetSig(p), errors: 0, status: 'ok' });
+    } else {
+      R.phone.errors++;
+      R.phone.status = code === 403 || code === 401 ? 'denied' : 'error';
+    }
+    broadcast();
+  }
+
   /* ---------- putting it together ---------- */
   function update() {
     const now = Date.now();
@@ -299,6 +350,7 @@ function run() {
       if (res.alerts.length) { save(); res.alerts.forEach(notify); }
     }
     paceAlert(now);
+    phoneSync(now);
     scheduleRollover();
     updateTray();
     broadcast();
@@ -333,8 +385,9 @@ function run() {
       settings: {
         onTop: S.onTop, autostart: S.autostart, alerts: S.alerts, paceAlert: S.paceAlert, freshAlert: S.freshAlert,
         sound: S.sound, hideFull: S.hideFull, shortcut: S.shortcut, theme: S.theme, lang: S.lang, drink: S.drink,
-        textSize: S.textSize, compact: S.compact, festive: S.festive
+        textSize: S.textSize, compact: S.compact, festive: S.festive, phoneUrl: S.phoneUrl
       },
+      phone: { status: R.phone.status, sentAt: R.phone.lastSent || null },
       dark: nativeTheme.shouldUseDarkColors,
       festival: S.festive ? (!app.isPackaged && process.env.TTM_FESTIVAL ? { id: process.env.TTM_FESTIVAL, daysLeft: 0 } : D.festivalOn(new Date())) : null,
       news: S.welcomed ? D.newsSince(S.seenVersion).map(n => n.v) : [],
@@ -722,6 +775,12 @@ function run() {
     else if (key === 'lang' && ['en', 'ms'].includes(value)) S.lang = value;
     else if (key === 'drink' && D.DRINK_BY[value]) S.drink = value;
     else if (key === 'textSize' && ZOOMS[value]) S.textSize = value;
+    else if (key === 'phoneUrl') {
+      const u = value === '' || value === null ? null : PS.cleanUrl(value);
+      if (u === undefined || (value && !u)) return;
+      S.phoneUrl = u; R.phone = PS.fresh();
+      if (u) setTimeout(() => phoneSync(Date.now(), true), 200);
+    }
     else return;
     save();
     if (key === 'onTop' && widgetWin && !widgetWin.isDestroyed()) widgetWin.setAlwaysOnTop(S.onTop, 'floating');

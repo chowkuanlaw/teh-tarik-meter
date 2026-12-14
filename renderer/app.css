@@ -412,3 +412,7 @@ select.pick { height: 36px; border-radius: 10px; border: 1.5px solid var(--dash)
 @keyframes armL { 0%,100% { transform: rotate(0deg); } 50% { transform: rotate(28deg); } }
 @keyframes armR { 0%,100% { transform: rotate(0deg); } 50% { transform: rotate(-28deg); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+.setrow.phone .urlline { display: flex; gap: 8px; margin-top: 8px; }
+.urlbox { flex: 1; min-width: 0; height: 34px; padding: 0 10px; border-radius: 10px; border: 1.5px solid var(--dash); background: var(--btn); color: var(--text); font: 13px var(--body); }
+.urlbox:focus { outline: 2px solid var(--accent); outline-offset: 1px; }

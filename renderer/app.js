@@ -113,8 +113,30 @@
         row(t('s.cc'), st.cc ? t('s.ccOn') + (st.ccAt ? ' ' + t('s.ccLast', { ago: F.ago(Date.now() - st.ccAt, lang()) }) : '') : t('s.ccOff'),
           st.cc ? h('button', { class: 'btn', type: 'button', onclick: () => act('cc-disconnect'), text: t('s.ccDisconnect') })
             : h('button', { class: 'btn primary', type: 'button', onclick: () => act('cc-connect'), text: t('s.ccConnect') })),
-        row(t('s.openUsage'), null, h('button', { class: 'btn', type: 'button', onclick: () => act('open-usage'), text: 'claude.ai' })))
+        row(t('s.openUsage'), null, h('button', { class: 'btn', type: 'button', onclick: () => act('open-usage'), text: 'claude.ai' }))),
+      h('h2', { text: t('s.phoneHead') }),
+      h('div', { class: 'panel' }, phoneRow())
     ];
+  }
+
+  // Phone sync: an address of your own that a phone widget reads from (see lib/phonesync.js).
+  function phoneRow() {
+    const cur = st.settings.phoneUrl || '';
+    const ph = st.phone || {};
+    let sub = t('s.phoneSub');
+    if (cur) {
+      if (ph.status === 'denied') sub = t('s.phoneDenied');
+      else if (ph.status === 'error') sub = t('s.phoneError');
+      else if (ph.sentAt) sub = t('s.phoneSent', { ago: F.ago(Date.now() - ph.sentAt, lang()) });
+      else sub = t('s.phoneWaiting');
+    }
+    const input = h('input', { type: 'url', id: 'phone-url', class: 'urlbox', placeholder: 'https://…/api/usage', spellcheck: 'false', 'aria-label': t('s.phone'), value: cur,
+      onkeydown: e => { if (e.key === 'Enter') e.target.blur(); },
+      onblur: e => { const v = e.target.value.trim(); if (v !== cur) setv('phoneUrl', v); else draw(true); } });
+    const off = cur ? h('button', { class: 'btn tiny', type: 'button', onclick: () => setv('phoneUrl', ''), text: t('s.phoneOff') }) : null;
+    return h('div', { class: 'setrow phone' },
+      h('div', { class: 'txt' }, h('div', { class: 'ttl', text: t('s.phone') }), h('div', { class: 'sub', text: sub }),
+        h('div', { class: 'urlline' }, input, off)));
   }
 
   // A line chart of usage (0-100%) over time.
@@ -232,7 +254,7 @@
 
   function key() {
     if (!st) return '';
-    return JSON.stringify([tab, welcome, step, st.settings, st.dark, st.status, st.preview, st.cc, st.orgs, st.orgId, st.update, st.checking, st.shortcutTaken,
+    return JSON.stringify([tab, welcome, step, st.settings, st.dark, st.status, st.preview, st.cc, st.orgs, st.orgId, st.update, st.checking, st.shortcutTaken, st.phone && st.phone.status, Math.floor(((st.phone && st.phone.sentAt) || 0) / 60e3),
       !!(st.view && st.view.hasData), welcome ? 0 : Math.floor((st.ccAt || 0) / 60e3), histAt]);
   }
 
@@ -267,6 +289,7 @@
     const was = st && st.preview;
     st = s;
     if (!!s.preview !== !!was && tab === 'history') loadHistory(); // sample history in, or out
+    if (document.activeElement && document.activeElement.id === 'phone-url') return; // don't redraw under typing
     draw();
   });
   window.ttm.getState().then(s => {
